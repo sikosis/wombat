@@ -9,6 +9,10 @@ trap 'rm -rf "$temporary_directory"' EXIT HUP INT TERM
 [ "$("$wombat" --version)" = 'wombat 0.11' ]
 "$wombat" --help | grep -q '^Wombat 0\.11$'
 "$wombat" --help | grep -q '^  -v, --version Show the Wombat version$'
+sh -n scripts/build-hpkg.sh
+grep -q '^version       @VERSION@-@REVISION@$' packaging/PackageInfo.in
+grep -q '^architecture  @ARCHITECTURE@$' packaging/PackageInfo.in
+grep -q '^[[:space:]]*cmd:wombat = @VERSION@$' packaging/PackageInfo.in
 
 printf 'if(true) {  \r\n    return 0;\t\r\n}\r\n\r\n' > "$temporary_directory/sample.cpp"
 printf 'void Add() {\n    values.push_back({\x27-\x27, 1});\n}\n' > "$temporary_directory/initializer.cpp"

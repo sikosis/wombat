@@ -5,15 +5,17 @@ CFLAGS ?= -std=c11 -O2
 PREFIX ?= /boot/system/non-packaged
 BINDIR ?= $(PREFIX)/bin
 DESTDIR ?=
+PACKAGE_REVISION ?= 1
 
 TARGET := build/wombat
+VERSION := $(shell sed -n 's/.*WOMBAT_VERSION = "\([^"]*\)".*/\1/p' src/Version.h)
 SOURCES := src/main.cpp src/Formatter.cpp src/BashParser.cpp
 OBJECTS := $(SOURCES:src/%.cpp=build/obj/%.o)
 DEPENDENCIES := $(OBJECTS:.o=.d)
 TREE_SITTER_OBJECTS := build/obj/tree-sitter.o build/obj/tree-sitter-bash-parser.o build/obj/tree-sitter-bash-scanner.o
 TREE_SITTER_INCLUDES := -Ithird_party/tree-sitter/lib/include -Ithird_party/tree-sitter/lib/src -Ithird_party/tree-sitter-bash/src -Ithird_party/tree-sitter-bash/bindings/c
 
-.PHONY: all clean deps install test
+.PHONY: all clean deps hpkg install test
 
 all: $(TARGET)
 
@@ -48,6 +50,9 @@ test: $(TARGET)
 install: $(TARGET)
 	mkdir -p "$(DESTDIR)$(BINDIR)"
 	install -m 755 $(TARGET) "$(DESTDIR)$(BINDIR)/wombat"
+
+hpkg: $(TARGET)
+	sh scripts/build-hpkg.sh "$(TARGET)" "$(VERSION)" "$(PACKAGE_REVISION)"
 
 clean:
 	rm -f $(TARGET) $(OBJECTS) $(DEPENDENCIES) $(TREE_SITTER_OBJECTS) $(TREE_SITTER_OBJECTS:.o=.d)

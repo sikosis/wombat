@@ -1,0 +1,19 @@
+name          wombat
+version       @VERSION@-@REVISION@
+architecture  @ARCHITECTURE@
+summary       "A quick, conservative source-code tidy tool for Haiku"
+description   "Wombat tidies C++, HTML, Markdown, Bash, POSIX shell, and plain-text files from the Terminal. It provides colour-coded previews, interactive confirmation, recursive project formatting, and safe check and write modes."
+vendor        "Sikosis"
+packager      "Sikosis"
+copyrights    { "2026 Sikosis" }
+licenses      { "MIT" }
+urls          { "https://github.com/sikosis/wombat" }
+source-urls   { "https://github.com/sikosis/wombat" }
+provides {
+	wombat = @VERSION@
+	cmd:wombat = @VERSION@
+}
+requires {
+	haiku
+	lib:libstdc++
+}

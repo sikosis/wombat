@@ -63,6 +63,22 @@ make install PREFIX=/custom/prefix
 make install DESTDIR=/temporary/package-root
 ```
 
+### Haiku package
+
+On Haiku, build an installable package with:
+
+```sh
+make hpkg
+```
+
+The package is written to `build/wombat-VERSION-REVISION-ARCHITECTURE.hpkg`.
+The revision defaults to `1` and can be overridden when rebuilding the same
+Wombat version:
+
+```sh
+make hpkg PACKAGE_REVISION=2
+```
+
 ## Usage
 
 ```sh
