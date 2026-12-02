@@ -41,3 +41,4 @@ sed \
 
 (cd "$staging_directory" && package create "$output")
 echo "created: $output"
+@[ -f "/boot/home/config/non-packaged/bin/umami" ] && /boot/home/config/non-packaged/bin/umami publish $(output)
