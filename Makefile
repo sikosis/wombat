@@ -6,6 +6,7 @@ PREFIX ?= /boot/system/non-packaged
 BINDIR ?= $(PREFIX)/bin
 DESTDIR ?=
 PACKAGE_REVISION ?= 1
+HPKG_PUBLISH ?= 0
 
 TARGET := build/wombat
 VERSION := $(shell sed -n 's/.*WOMBAT_VERSION = "\([^"]*\)".*/\1/p' src/Version.h)
@@ -52,7 +53,7 @@ install: $(TARGET)
 	install -m 755 $(TARGET) "$(DESTDIR)$(BINDIR)/wombat"
 
 hpkg: $(TARGET)
-	sh scripts/build-hpkg.sh "$(TARGET)" "$(VERSION)" "$(PACKAGE_REVISION)"
+	HPKG_PUBLISH="$(HPKG_PUBLISH)" sh scripts/build-hpkg.sh "$(TARGET)" "$(VERSION)" "$(PACKAGE_REVISION)"
 
 clean:
 	rm -f $(TARGET) $(OBJECTS) $(DEPENDENCIES) $(TREE_SITTER_OBJECTS) $(TREE_SITTER_OBJECTS:.o=.d)

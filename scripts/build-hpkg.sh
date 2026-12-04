@@ -41,4 +41,6 @@ sed \
 
 (cd "$staging_directory" && package create "$output")
 echo "created: $output"
-@[ -f "/boot/home/config/non-packaged/bin/umami" ] && /boot/home/config/non-packaged/bin/umami publish $(output)
+if [ "${HPKG_PUBLISH:-0}" = 1 ]; then
+	/boot/home/config/non-packaged/bin/umami publish "$output"
+fi
