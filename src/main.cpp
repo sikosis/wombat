@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include <dirent.h>
+#include <fnmatch.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -174,6 +176,84 @@ void PrintUsage() {
 }
 //---------------------------------------------------------------------------------------------------------------------------------//
 
+std::string TrimConfigField(const std::string& field) {
+	std::size_t start = field.find_first_not_of(" \t\r");
+	return start == std::string::npos ? "" : field.substr(start, field.find_last_not_of(" \t\r") - start + 1);
+}
+//---------------------------------------------------------------------------------------------------------------------------------//
+
+bool ReadProjectOptions(const std::filesystem::path& path, FormatOptions& options) {
+	std::ifstream file(path);
+	if (!file) {
+		std::cerr << "wombat: cannot read " << path << '\n';
+		return false;
+	}
+	std::string line;
+	std::size_t number = 0;
+	while (std::getline(file, line)) {
+		++number;
+		line = TrimConfigField(line);
+		if (line.empty() || line.front() == '#') {
+			continue;
+		}
+		std::size_t equals = line.find('=');
+		if (equals != std::string::npos) {
+			std::string key = TrimConfigField(line.substr(0, equals));
+			std::string value = TrimConfigField(line.substr(equals + 1));
+			if (key == "indent_style" && (value == "tab" || value == "space")) {
+				options.useTabs = value == "tab";
+				continue;
+			}
+			if (key == "indent_size" && !value.empty() && value.size() <= 2
+				&& value.find_first_not_of("0123456789") == std::string::npos) {
+				int width = std::stoi(value);
+				if (width >= 1 && width <= 16) {
+					options.indentSize = static_cast<std::size_t>(width);
+					continue;
+				}
+			}
+		}
+		std::cerr << "wombat: " << path << ':' << number
+			<< ": expected indent_style = tab or space, or indent_size = 1 to 16\n";
+		return false;
+	}
+	if (file.bad()) {
+		std::cerr << "wombat: failed while reading " << path << '\n';
+		return false;
+	}
+	return true;
+}
+//---------------------------------------------------------------------------------------------------------------------------------//
+
+bool LoadProjectOptions(const std::filesystem::path& start, FormatOptions& options) {
+	std::error_code error;
+	std::filesystem::path directory = std::filesystem::canonical(start.empty() ? "." : start, error);
+	if (error) {
+		std::cerr << "wombat: cannot find project configuration from " << start << ": " << error.message() << '\n';
+		return false;
+	}
+	while (true) {
+		std::filesystem::path path = directory / ".wombatrc";
+		struct stat info;
+		if (lstat(path.c_str(), &info) == 0) {
+			if (!S_ISREG(info.st_mode)) {
+				std::cerr << "wombat: configuration must be a regular file: " << path << '\n';
+				return false;
+			}
+			return ReadProjectOptions(path, options);
+		}
+		if (errno != ENOENT) {
+			std::cerr << "wombat: cannot inspect " << path << ": " << std::strerror(errno) << '\n';
+			return false;
+		}
+		if (directory == directory.root_path()) {
+			return true;
+		}
+		directory = directory.parent_path();
+	}
+}
+//---------------------------------------------------------------------------------------------------------------------------------//
+
 bool ReadFile(const std::string& path, std::string& contents) {
 	struct stat fileInfo;
 	if (stat(path.c_str(), &fileInfo) != 0) {
@@ -236,7 +316,119 @@ bool IsRecursiveCandidate(const std::string& path) {
 }
 //---------------------------------------------------------------------------------------------------------------------------------//
 
-bool CollectInputPath(const std::string& path, bool fromDirectory, std::vector<std::string>& paths) {
+struct IgnoreRule {
+	std::string directory;
+	std::string pattern;
+	bool negated;
+	bool directoryOnly;
+	bool anchored;
+};
+
+void LoadIgnoreRules(const std::string& directory, std::vector<IgnoreRule>& rules) {
+	std::string path = directory + "/.gitignore";
+	struct stat info;
+	if (lstat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode)) {
+		return;
+	}
+	std::ifstream file(path);
+	std::string pattern;
+	while (std::getline(file, pattern)) {
+		if (!pattern.empty() && pattern.back() == '\r') {
+			pattern.pop_back();
+		}
+		while (!pattern.empty() && pattern.back() == ' ') {
+			std::size_t position = pattern.size() - 1;
+			while (position > 0 && pattern[position - 1] == '\\') {
+				--position;
+			}
+			if ((pattern.size() - 1 - position) % 2 != 0) {
+				break;
+			}
+			pattern.pop_back();
+		}
+		if (pattern.empty() || pattern.front() == '#' || pattern.find('\0') != std::string::npos) {
+			continue;
+		}
+		bool negated = pattern.front() == '!';
+		if (negated) {
+			pattern.erase(0, 1);
+		}
+		bool directoryOnly = !pattern.empty() && pattern.back() == '/';
+		if (directoryOnly) {
+			pattern.pop_back();
+		}
+		bool anchored = pattern.find('/') != std::string::npos;
+		if (!pattern.empty() && pattern.front() == '/') {
+			pattern.erase(0, 1);
+		}
+		if (!pattern.empty()) {
+			rules.push_back({directory, pattern, negated, directoryOnly, anchored});
+		}
+	}
+}
+//---------------------------------------------------------------------------------------------------------------------------------//
+
+bool MatchIgnorePath(const std::string& pattern, const std::string& path) {
+	if (pattern.find('/') == std::string::npos) {
+		return fnmatch(pattern.c_str(), path.c_str(), FNM_PATHNAME) == 0;
+	}
+	std::vector<std::string> components;
+	std::istringstream pathStream(path);
+	std::string component;
+	while (std::getline(pathStream, component, '/')) {
+		components.push_back(component);
+	}
+	// Each position records how many path components the pattern can consume so far.
+	std::vector<bool> matched(components.size() + 1, false);
+	matched[0] = true;
+	std::istringstream patternStream(pattern);
+	while (std::getline(patternStream, component, '/')) {
+		if (component == "**") {
+			bool trailing = patternStream.eof();
+			bool previous = matched[0];
+			matched[0] = !trailing && previous;
+			for (std::size_t index = 1; index < matched.size(); ++index) {
+				bool current = matched[index];
+				matched[index] = previous || (!trailing && current) || matched[index - 1];
+				previous = current;
+			}
+		} else {
+			for (std::size_t index = components.size(); index > 0; --index) {
+				matched[index] = matched[index - 1]
+					&& fnmatch(component.c_str(), components[index - 1].c_str(), 0) == 0;
+			}
+			matched[0] = false;
+		}
+	}
+	return matched.back();
+}
+//---------------------------------------------------------------------------------------------------------------------------------//
+
+bool IsIgnored(const std::string& path, bool directory, const std::vector<IgnoreRule>& rules) {
+	for (auto rule = rules.rbegin(); rule != rules.rend(); ++rule) {
+		if (rule->directoryOnly && !directory) {
+			continue;
+		}
+		std::size_t prefix = rule->directory.size() + (rule->directory.back() == '/' ? 0 : 1);
+		std::string relative = path.substr(rule->anchored ? prefix : path.find_last_of('/') + 1);
+		if (MatchIgnorePath(rule->pattern, relative)) {
+			return !rule->negated;
+		}
+	}
+	return false;
+}
+//---------------------------------------------------------------------------------------------------------------------------------//
+
+bool IsBinary(const std::string& contents) {
+	return std::any_of(contents.begin(), contents.end(), [](unsigned char character) {
+		return character < 32 && character != '\t' && character != '\n' && character != '\r'
+			&& character != '\f' && character != '\v';
+	});
+}
+//---------------------------------------------------------------------------------------------------------------------------------//
+
+bool CollectInputPath(const std::string& path, bool fromDirectory, std::vector<std::string>& paths,
+	std::vector<IgnoreRule>& rules, std::vector<std::string>& explicitFiles) {
 	struct stat fileInfo;
 	if (lstat(path.c_str(), &fileInfo) != 0) {
 		std::cerr << "wombat: cannot inspect '" << path << "': " << std::strerror(errno) << '\n';
@@ -249,9 +441,16 @@ bool CollectInputPath(const std::string& path, bool fromDirectory, std::vector<s
 		}
 		return true;
 	}
+	bool directoryEntry = S_ISDIR(fileInfo.st_mode);
+	if (fromDirectory && IsIgnored(path, directoryEntry, rules)) {
+		return true;
+	}
 	if (S_ISREG(fileInfo.st_mode)) {
 		if (!fromDirectory || IsRecursiveCandidate(path)) {
 			paths.push_back(path);
+		}
+		if (!fromDirectory) {
+			explicitFiles.push_back(path);
 		}
 		return true;
 	}
@@ -276,10 +475,13 @@ bool CollectInputPath(const std::string& path, bool fromDirectory, std::vector<s
 	std::sort(names.begin(), names.end());
 
 	bool success = true;
+	std::size_t inheritedRules = rules.size();
+	LoadIgnoreRules(path, rules);
 	for (const std::string& name : names) {
-		std::string child = path == "/" ? path + name : path + "/" + name;
-		success = CollectInputPath(child, true, paths) && success;
+		std::string child = path.back() == '/' ? path + name : path + "/" + name;
+		success = CollectInputPath(child, true, paths, rules, explicitFiles) && success;
 	}
+	rules.resize(inheritedRules);
 	return success;
 }
 //---------------------------------------------------------------------------------------------------------------------------------//
@@ -350,10 +552,18 @@ int main(int argc, char** argv) {
 				std::cerr << "wombat: --stdin requires a file type\n";
 				return 2;
 			}
+			FormatOptions options;
+			if (!LoadProjectOptions(".", options)) {
+				return 2;
+			}
 			std::string input{std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>()};
+			if (IsBinary(input)) {
+				std::cerr << "wombat: refusing to format binary standard input\n";
+				return 2;
+			}
 			std::string output;
 			std::string error;
-			if (!FormatText(input, ParseFileType(argv[++index]), output, error)) {
+			if (!FormatText(input, ParseFileType(argv[++index]), output, error, options)) {
 				std::cerr << "wombat: " << error << '\n';
 				return 2;
 			}
@@ -377,10 +587,13 @@ int main(int argc, char** argv) {
 	}
 	std::vector<std::string> requestedPaths = paths;
 	paths.clear();
+	std::vector<IgnoreRule> rules;
+	std::vector<std::string> explicitFiles;
 	bool pathFailed = false;
 	for (const std::string& path : requestedPaths) {
-		pathFailed = !CollectInputPath(path, false, paths) || pathFailed;
+		pathFailed = !CollectInputPath(path, false, paths, rules, explicitFiles) || pathFailed;
 	}
+	std::sort(explicitFiles.begin(), explicitFiles.end());
 	std::sort(paths.begin(), paths.end());
 	paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
 	if (paths.empty()) {
@@ -390,15 +603,29 @@ int main(int argc, char** argv) {
 
 	bool failed = pathFailed;
 	bool changed = false;
-	for (const std::string& path : paths) {
+	std::vector<FormatOptions> projectOptions(paths.size());
+	for (std::size_t index = 0; index < paths.size(); ++index) {
+		if (!LoadProjectOptions(std::filesystem::path(paths[index]).parent_path(), projectOptions[index])) {
+			return 2;
+		}
+	}
+	for (std::size_t index = 0; index < paths.size(); ++index) {
+		const std::string& path = paths[index];
 		std::string input;
 		if (!ReadFile(path, input)) {
 			failed = true;
 			continue;
 		}
+		if (IsBinary(input)) {
+			if (std::binary_search(explicitFiles.begin(), explicitFiles.end(), path)) {
+				std::cerr << "wombat: refusing to format binary file '" << path << "'\n";
+				failed = true;
+			}
+			continue;
+		}
 		std::string output;
 		std::string formattingError;
-		if (!FormatText(input, FileTypeForContents(path, input), output, formattingError)) {
+		if (!FormatText(input, FileTypeForContents(path, input), output, formattingError, projectOptions[index])) {
 			std::cerr << "wombat: " << path << ": " << formattingError << '\n';
 			failed = true;
 			continue;

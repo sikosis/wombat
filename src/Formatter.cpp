@@ -25,13 +25,23 @@ std::string TrimTrailingWhitespace(std::string line) {
 }
 //---------------------------------------------------------------------------------------------------------------------------------//
 
-std::string ConvertLeadingSpacesToTabs(const std::string& line) {
+std::string FormatIndentation(const std::string& line, const FormatOptions& options) {
+	const std::size_t width = std::max<std::size_t>(1, options.indentSize);
+	if (!options.useTabs) {
+		std::size_t index = 0;
+		std::size_t columns = 0;
+		while (index < line.size() && (line[index] == ' ' || line[index] == '\t')) {
+			columns += line[index] == ' ' ? 1 : width - columns % width;
+			++index;
+		}
+		return std::string(columns, ' ') + line.substr(index);
+	}
 	std::size_t spaces = 0;
 	while (spaces < line.size() && line[spaces] == ' ') {
 		++spaces;
 	}
 
-	return std::string(spaces / 4, '\t') + std::string(spaces % 4, ' ') + line.substr(spaces);
+	return std::string(spaces / width, '\t') + std::string(spaces % width, ' ') + line.substr(spaces);
 }
 //---------------------------------------------------------------------------------------------------------------------------------//
 
@@ -593,7 +603,8 @@ FileType ParseFileType(const std::string& name) {
 }
 //---------------------------------------------------------------------------------------------------------------------------------//
 
-bool FormatText(const std::string& input, FileType fileType, std::string& output, std::string& error) {
+bool FormatText(const std::string& input, FileType fileType, std::string& output, std::string& error,
+	const FormatOptions& options) {
 	std::string normalised;
 	normalised.reserve(input.size());
 	for (std::size_t index = 0; index < input.size(); ++index) {
@@ -631,7 +642,7 @@ bool FormatText(const std::string& input, FileType fileType, std::string& output
 		}
 		line = TrimTrailingWhitespace(line);
 		if (fileType != FileType::Plain && fileType != FileType::Markdown) {
-			line = ConvertLeadingSpacesToTabs(line);
+			line = FormatIndentation(line, options);
 		}
 		if (fileType == FileType::Cpp) {
 			line = TidyCppLine(line);
@@ -649,7 +660,9 @@ bool FormatText(const std::string& input, FileType fileType, std::string& output
 					--shellIndentation;
 				}
 				if (shellIndentation > 0 || IsShellClosingLine(shellContent) || IsShellOpeningLine(shellContent)) {
-					line = std::string(static_cast<std::size_t>(shellIndentation), '\t') + shellContent;
+					std::size_t depth = static_cast<std::size_t>(shellIndentation);
+					line = (options.useTabs ? std::string(depth, '\t') : std::string(depth * options.indentSize, ' '))
+						+ shellContent;
 				}
 				if (StartsWith(shellContent, "case ") && EndsWith(shellContent, " in")) {
 					caseIndentations.push_back(shellIndentation);

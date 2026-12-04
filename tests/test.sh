@@ -140,4 +140,57 @@ printf 'plain text  ' > "$temporary_directory/directory/notes.txt"
 [ "$(cat "$temporary_directory/directory/notes.txt")" = 'plain text  ' ]
 "$wombat" --check "$temporary_directory/directory" | grep -q 'clean: .*nested/script'
 
+project="$temporary_directory/ignore-project"
+mkdir -p "$project/generated" "$project/sub/deep"
+printf '%s\n' '*.cpp' '!keep.cpp' '/root.md' 'generated/' 'sub/**/skip.md' > "$project/.gitignore"
+printf '%s\n' '!local.cpp' > "$project/sub/.gitignore"
+for path in hidden.cpp keep.cpp root.md generated/keep.cpp sub/root.md sub/local.cpp sub/skip.md sub/deep/skip.md; do
+	printf 'untidy \n' > "$project/$path"
+done
+printf 'text\000binary \n' > "$project/binary.md"
+cp "$project/binary.md" "$temporary_directory/binary-original"
+"$wombat" --write "$project" >/dev/null
+for path in keep.cpp sub/root.md sub/local.cpp; do
+	[ "$(cat "$project/$path")" = 'untidy' ]
+done
+for path in hidden.cpp root.md generated/keep.cpp sub/skip.md sub/deep/skip.md; do
+	[ "$(cat "$project/$path")" = 'untidy ' ]
+done
+"$wombat" --write "$project/hidden.cpp" >/dev/null
+[ "$(cat "$project/hidden.cpp")" = 'untidy' ]
+binary_status=0
+"$wombat" --write "$project/binary.md" >/dev/null 2>"$temporary_directory/binary-error" || binary_status=$?
+[ "$binary_status" -eq 2 ]
+grep -q 'refusing to format binary file' "$temporary_directory/binary-error"
+cmp "$project/binary.md" "$temporary_directory/binary-original"
+stdin_status=0
+"$wombat" --stdin markdown < "$project/binary.md" >"$temporary_directory/binary-output" 2>/dev/null || stdin_status=$?
+[ "$stdin_status" -eq 2 ]
+[ ! -s "$temporary_directory/binary-output" ]
+
+config_project="$temporary_directory/config-project"
+mkdir -p "$config_project/nested"
+printf '%s\r\n' '# project config' 'indent_style = space' 'indent_size = 2' > "$config_project/.wombatrc"
+printf '%s\n' 'indent_style = tab' > "$config_project/nested/.wombatrc"
+printf 'if true; then\necho one\nfi\n' > "$config_project/sample.sh"
+cp "$config_project/sample.sh" "$config_project/nested/sample.sh"
+printf '\t<div>text</div>\n' > "$config_project/sample.html"
+"$wombat" --write "$config_project" >/dev/null
+[ "$(sed -n '2p' "$config_project/sample.sh")" = '  echo one' ]
+[ "$(sed -n '2p' "$config_project/nested/sample.sh")" = "$(printf '\techo one')" ]
+[ "$(cat "$config_project/sample.html")" = '  <div>text</div>' ]
+"$wombat" --check "$config_project" >/dev/null
+
+wombat_absolute="$(cd "$(dirname "$wombat")" && pwd)/$(basename "$wombat")"
+stdin_output=$(cd "$config_project" && printf '\t<div>text</div>\n' | "$wombat_absolute" --stdin html)
+[ "$stdin_output" = '  <div>text</div>' ]
+printf 'if true;then\necho one\nfi\n' > "$config_project/first.sh"
+cp "$config_project/first.sh" "$temporary_directory/config-original"
+printf '%s\n' 'indent_size = 0' > "$config_project/nested/.wombatrc"
+config_status=0
+"$wombat" --write "$config_project" >/dev/null 2>"$temporary_directory/config-error" || config_status=$?
+[ "$config_status" -eq 2 ]
+grep -q '\.wombatrc":1:' "$temporary_directory/config-error"
+cmp "$config_project/first.sh" "$temporary_directory/config-original"
+
 printf 'Wombat tests passed.\n'

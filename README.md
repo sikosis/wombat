@@ -111,6 +111,34 @@ skips `.git`, `.hg`, `.svn`, `build`, `node_modules`, `third_party`, and
 `vendor` directories, ignores symbolic links, and only selects recognised
 source extensions or extensionless shell scripts with a supported shebang.
 
+Directory walks read `.gitignore` from the requested directory and its
+descendants. Rules support wildcards, `**`, directory-only patterns, and
+`!` exceptions. An ignored directory is pruned, so an exception cannot
+restore files inside it. Explicit file arguments bypass ignore rules.
+Wombat skips files containing binary control bytes during directory walks
+and rejects such input when passed explicitly by filename or on stdin.
+
+### Project configuration
+
+Add a `.wombatrc` to your project to configure indentation:
+
+```ini
+# Indent code with two spaces
+indent_style = space
+indent_size = 2
+```
+
+Wombat searches upward from each input file's directory, or from the current
+directory for `--stdin`. The nearest configuration file applies, with
+unspecified settings using defaults. The default style is `tab` with a width
+of four. Supported sizes are 1 through 16. Blank lines and full-line `#`
+comments are allowed. Invalid settings report the config file and line number
+before any files are written.
+
+These settings apply to C++, HTML, and shell indentation. For existing C++
+and HTML lines, space mode expands leading tabs at the configured tab stops.
+For shell blocks, the size sets the number of spaces per level in space mode.
+
 ### Bash formatting
 
 Wombat uses the Tree-sitter Bash grammar to parse every Bash and POSIX shell
@@ -138,7 +166,7 @@ badges, HTML, escaped table pipes, and code spans remain intact.
 
 - Unix line endings and exactly one final newline.
 - No accidental trailing spaces or tabs; Markdown hard breaks are preserved.
-- Leading groups of four spaces become tabs in code files.
+- By default, leading groups of four spaces become tabs in code files.
 - C and C++ control statements, operators, commas, semicolons, and opening
   braces use consistent spacing outside strings and comments.
 - HTML attributes have consistent spacing around `=`.
@@ -184,8 +212,8 @@ gantt
     Haiku build validation               :active, haiku, 2026-11-19, 14d
 
     section Project formatting
-    Gitignore and binary-file safety      :ignore, after haiku, 14d
-    Project configuration file           :config, after ignore, 21d
+    Gitignore and binary-file safety      :done, ignore, 2026-12-04, 1d
+    Project configuration file           :done, config, 2026-12-04, 1d
     Bash style options                    :styles, after config, 14d
 
     section Distribution
@@ -202,8 +230,9 @@ gantt
 | Markdown formatting | Protected code blocks, hard breaks, nested quotes, and aligned tables | Complete    |
 | Haiku validation    | Native build, install, colours, and `hum` workflow verified           | In progress |
 | Project traversal   | Recursive formatting, shebang detection, and safe built-in exclusions | Complete    |
-| Ignore rules        | `.gitignore` support and binary-file safety                           | Planned     |
-| Configuration       | `.wombatrc`, indentation, case, redirect, and operator styles         | Planned     |
+| Ignore rules        | `.gitignore` support and binary-file safety                           | Complete    |
+| Configuration       | Project-local `.wombatrc` and configurable indentation                | Complete    |
+| Bash style options  | Case, redirect, and operator styles                                   | Planned     |
 | Distribution        | Atomic writes, backups, Haiku package, metadata, and icon             | Planned     |
 | Release             | Documented, repeatable first public release                           | Planned     |
 
