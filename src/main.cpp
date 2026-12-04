@@ -15,9 +15,16 @@
 #include <vector>
 
 #include <dirent.h>
+#include <fcntl.h>
 #include <fnmatch.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#if defined(__HAIKU__)
+#include <fs_attr.h>
+#elif defined(__APPLE__)
+#include <copyfile.h>
+#endif
 
 namespace {
 
@@ -165,11 +172,12 @@ void PrintStatus(const std::string& label, const std::string& path, const char* 
 
 void PrintUsage() {
 	std::cout << "Wombat " << WOMBAT_VERSION << "\n\n"
-		<< "Usage: wombat [--write | --check] PATH...\n"
+		<< "Usage: wombat [--write | --check] [--backup] PATH...\n"
 		<< "       wombat --stdin TYPE\n\n"
 		<< "Options:\n"
 		<< "  -w, --write   Tidy files or directories in place and report each result\n"
 		<< "  -c, --check   Report whether files or directories are clean\n"
+		<< "  --backup      Save the original as PATH.bak before applying changes\n"
 		<< "  --stdin TYPE   Tidy standard input as cpp, html, markdown, shell, or plain\n"
 		<< "  -v, --version Show the Wombat version\n"
 		<< "  -h, --help    Show this help\n";
@@ -501,10 +509,146 @@ bool CollectInputPath(const std::string& path, bool fromDirectory, std::vector<s
 }
 //---------------------------------------------------------------------------------------------------------------------------------//
 
-bool WriteFile(const std::string& path, const std::string& contents) {
-	std::ofstream file(path, std::ios::binary | std::ios::trunc);
-	if (!file || !file.write(contents.data(), static_cast<std::streamsize>(contents.size()))) {
-		std::cerr << "wombat: cannot write '" << path << "'\n";
+bool CopyFileAttributes(int source, int target) {
+#if defined(__HAIKU__)
+	DIR* attributes = fs_fopen_attr_dir(source);
+	if (attributes == nullptr) {
+		return errno == ENOTSUP;
+	}
+	bool copied = true;
+	while (copied) {
+		errno = 0;
+		dirent* entry = fs_read_attr_dir(attributes);
+		if (entry == nullptr) {
+			copied = errno == 0;
+			break;
+		}
+		attr_info info;
+		if (fs_stat_attr(source, entry->d_name, &info) != 0) {
+			copied = false;
+			break;
+		}
+		char buffer[16384];
+		off_t offset = 0;
+		do {
+			std::size_t length = static_cast<std::size_t>(std::min<off_t>(sizeof(buffer), info.size - offset));
+			copied = fs_read_attr(source, entry->d_name, info.type, offset, buffer, length)
+				== static_cast<ssize_t>(length)
+				&& fs_write_attr(target, entry->d_name, info.type, offset, buffer, length)
+					== static_cast<ssize_t>(length);
+			offset += length;
+		} while (copied && offset < info.size);
+	}
+	fs_close_attr_dir(attributes);
+	return copied;
+#elif defined(__APPLE__)
+	return fcopyfile(source, target, nullptr, COPYFILE_XATTR | COPYFILE_ACL) == 0;
+#else
+	(void)source;
+	(void)target;
+	return true;
+#endif
+}
+//---------------------------------------------------------------------------------------------------------------------------------//
+
+bool FinishFile(int target, int source, const struct stat& original, const std::string& contents) {
+	bool success = true;
+	std::size_t offset = 0;
+	while (offset < contents.size()) {
+		ssize_t count = write(target, contents.data() + offset,
+			std::min<std::size_t>(contents.size() - offset, 65536));
+		if (count < 0 && errno == EINTR) {
+			continue;
+		}
+		if (count <= 0) {
+			success = false;
+			break;
+		}
+		offset += static_cast<std::size_t>(count);
+	}
+	struct stat created;
+	success = success && fstat(target, &created) == 0;
+	if (success && (created.st_uid != original.st_uid || created.st_gid != original.st_gid)) {
+		success = fchown(target, original.st_uid, original.st_gid) == 0;
+	}
+	success = success && CopyFileAttributes(source, target) && fchmod(target, original.st_mode & 0777) == 0
+		&& fsync(target) == 0;
+	return close(target) == 0 && success;
+}
+//---------------------------------------------------------------------------------------------------------------------------------//
+
+bool MatchesOriginal(int source, const std::string& path, const struct stat& original,
+	const std::string& contents) {
+	char buffer[16384];
+	std::size_t offset = 0;
+	while (true) {
+		ssize_t count = pread(source, buffer, sizeof(buffer), static_cast<off_t>(offset));
+		if (count < 0 && errno == EINTR) {
+			continue;
+		}
+		if (count < 0 || static_cast<std::size_t>(count) > contents.size() - offset
+			|| std::memcmp(buffer, contents.data() + offset, static_cast<std::size_t>(count)) != 0) {
+			return false;
+		}
+		if (count == 0) {
+			break;
+		}
+		offset += static_cast<std::size_t>(count);
+	}
+	struct stat current;
+	return offset == contents.size() && lstat(path.c_str(), &current) == 0
+		&& current.st_dev == original.st_dev && current.st_ino == original.st_ino
+		&& current.st_nlink == 1 && current.st_mode == original.st_mode
+		&& current.st_uid == original.st_uid && current.st_gid == original.st_gid;
+}
+//---------------------------------------------------------------------------------------------------------------------------------//
+
+bool WriteFile(const std::string& path, const std::string& originalContents, const std::string& contents,
+	bool keepBackup) {
+	int source = open(path.c_str(), O_RDWR | O_NOFOLLOW | O_NONBLOCK);
+	struct stat original;
+	if (source < 0 || fstat(source, &original) != 0 || !S_ISREG(original.st_mode) || original.st_nlink != 1) {
+		std::cerr << "wombat: cannot replace '" << path << "': expected a writable regular file with one link\n";
+		if (source >= 0) {
+			close(source);
+		}
+		return false;
+	}
+	std::string temporary = (std::filesystem::path(path).parent_path() / ".wombat-XXXXXX").string();
+	int target = mkstemp(temporary.data());
+	std::string backup = path + ".bak";
+	bool backupCreated = false;
+	const char* failure = nullptr;
+	if (target < 0) {
+		failure = "cannot create a temporary file";
+	} else if (!FinishFile(target, source, original, contents)) {
+		failure = "cannot finish writing the temporary file";
+	} else if (!MatchesOriginal(source, path, original, originalContents)) {
+		failure = "file changed since it was read";
+	} else if (keepBackup) {
+		int backupFile = open(backup.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+		backupCreated = backupFile >= 0;
+		if (!backupCreated) {
+			std::cerr << "wombat: cannot create backup '" << backup << "': " << std::strerror(errno) << '\n';
+			failure = "backup could not be created";
+		} else if (!FinishFile(backupFile, source, original, originalContents)) {
+			failure = "cannot finish writing the backup";
+		} else if (!MatchesOriginal(source, path, original, originalContents)) {
+			failure = "file changed while creating the backup";
+		}
+	}
+	if (failure == nullptr && rename(temporary.c_str(), path.c_str()) != 0) {
+		failure = "cannot rename the temporary file over the original";
+	}
+	close(source);
+	if (failure != nullptr) {
+		if (target >= 0) {
+			unlink(temporary.c_str());
+		}
+		if (backupCreated) {
+			unlink(backup.c_str());
+		}
+		std::cerr << "wombat: '" << path << "': " << failure << '\n';
 		return false;
 	}
 	return true;
@@ -546,6 +690,7 @@ bool ConfirmChanges() {
 int main(int argc, char** argv) {
 	bool writeFiles = false;
 	bool checkFiles = false;
+	bool keepBackup = false;
 	std::vector<std::string> paths;
 
 	for (int index = 1; index < argc; ++index) {
@@ -562,6 +707,8 @@ int main(int argc, char** argv) {
 			writeFiles = true;
 		} else if (argument == "-c" || argument == "--check") {
 			checkFiles = true;
+		} else if (argument == "--backup") {
+			keepBackup = true;
 		} else if (argument == "--stdin") {
 			if (index + 1 >= argc) {
 				std::cerr << "wombat: --stdin requires a file type\n";
@@ -657,7 +804,7 @@ int main(int argc, char** argv) {
 		}
 		changed = true;
 		if (writeFiles) {
-			if (WriteFile(path, output)) {
+			if (WriteFile(path, input, output, keepBackup)) {
 				PrintStatus("formatted:", path, "\033[32m");
 			} else {
 				failed = true;
@@ -667,7 +814,7 @@ int main(int argc, char** argv) {
 		} else {
 			ReviewDiff(path, input, output, paths.size() > 1);
 			if (ConfirmChanges()) {
-				if (WriteFile(path, output)) {
+				if (WriteFile(path, input, output, keepBackup)) {
 					PrintStatus("formatted:", path, "\033[32m");
 				} else {
 					failed = true;

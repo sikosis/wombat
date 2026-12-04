@@ -91,6 +91,9 @@ build/wombat source.cpp
 # Tidy one or more files in place
 build/wombat --write source.cpp page.html README.md script.sh
 
+# Keep a copy of the original alongside each changed file
+build/wombat --write --backup source.cpp
+
 # Report whether files are clean (exit status 1 when changes are needed)
 build/wombat --check source.cpp
 
@@ -110,6 +113,13 @@ Directory arguments are traversed recursively in deterministic order. Wombat
 skips `.git`, `.hg`, `.svn`, `build`, `node_modules`, `third_party`, and
 `vendor` directories, ignores symbolic links, and only selects recognised
 source extensions or extensionless shell scripts with a supported shebang.
+
+Wombat saves changes by writing a temporary file beside the original and
+renaming it into place. It preserves permission bits and refuses to replace
+files with multiple hard links. Pass `--backup` in write mode or during
+interactive review to save each changed file's original contents as
+`PATH.bak`. If the backup path already exists, Wombat reports an error
+and leaves that file and its backup untouched.
 
 Directory walks read `.gitignore` from the requested directory and its
 descendants. Rules support wildcards, `**`, directory-only patterns, and
@@ -234,7 +244,7 @@ gantt
     Bash style options                    :done, styles, 2026-12-04, 1d
 
     section Distribution
-    Atomic writes and backup controls     :safety, after styles, 14d
+    Atomic writes and backup controls     :done, safety, 2026-12-04, 1d
     Haiku package recipe and metadata     :package, after safety, 21d
     First public release                  :milestone, release, after package, 1d
 ```
@@ -250,7 +260,8 @@ gantt
 | Ignore rules        | `.gitignore` support and binary-file safety                           | Complete    |
 | Configuration       | Project-local `.wombatrc` and configurable indentation                | Complete    |
 | Bash style options  | Case, redirect, and operator styles                                   | Complete    |
-| Distribution        | Atomic writes, backups, Haiku package, metadata, and icon             | Planned     |
+| Safe writes         | Atomic replacement and optional backups                               | Complete    |
+| Distribution        | Haiku package, metadata, and icon                                     | Planned     |
 | Release             | Documented, repeatable first public release                           | Planned     |
 
 ## Third-party components

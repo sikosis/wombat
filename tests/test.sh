@@ -2,10 +2,21 @@
 
 set -eu
 
+if [ "${WOMBAT_TEST_TRACE:-0}" = 1 ]; then
+	set -x
+fi
+
 wombat=${WOMBAT:-build/wombat}
 temporary_directory=$(mktemp -d "${TMPDIR:-/tmp}/wombat-test.XXXXXX")
-trap 'rm -rf "$temporary_directory"' EXIT HUP INT TERM
+trap 'status=$?
+	if [ "$status" -ne 0 ]; then
+		printf "Wombat test failed during %s (exit %s). Rerun with WOMBAT_TEST_TRACE=1 make test.\n" "$phase" "$status" >&2
+	fi
+	rm -rf "$temporary_directory"
+	exit "$status"' 0
+trap 'exit 1' HUP INT TERM
 
+phase='CLI and package metadata checks'
 [ "$("$wombat" --version)" = 'wombat 0.11' ]
 "$wombat" --help | grep -q '^Wombat 0\.11$'
 "$wombat" --help | grep -q '^  -v, --version Show the Wombat version$'
@@ -14,8 +25,9 @@ grep -q '^version       @VERSION@-@REVISION@$' packaging/PackageInfo.in
 grep -q '^architecture  @ARCHITECTURE@$' packaging/PackageInfo.in
 grep -q '^[[:space:]]*cmd:wombat = @VERSION@$' packaging/PackageInfo.in
 
+phase='basic formatter checks'
 printf 'if(true) {  \r\n    return 0;\t\r\n}\r\n\r\n' > "$temporary_directory/sample.cpp"
-printf 'void Add() {\n    values.push_back({\x27-\x27, 1});\n}\n' > "$temporary_directory/initializer.cpp"
+printf '%s\n' 'void Add() {' "    values.push_back({'-', 1});" '}' > "$temporary_directory/initializer.cpp"
 printf '#Heading \n-item\n' > "$temporary_directory/sample.md"
 printf '#!/bin/bash\nif [ "$name" != "Wombat" ];then\nprintf "hello"|sed "s/h/H/"&&echo done\nelse\n        echo "a|b" # keep quoted pipe\nfi\n' > "$temporary_directory/sample.sh"
 printf '#!/bin/sh\nif [ -n "$value" ];then\necho yes\nfi\n' > "$temporary_directory/extensionless"
@@ -84,6 +96,7 @@ grep -Fq 'if[ "$name"="Wombat" ];then  ' "$temporary_directory/comprehensive.md"
 [ "$(sed -n '8p' "$temporary_directory/comprehensive.md")" = 'and trim this one' ]
 "$wombat" --check "$temporary_directory/comprehensive.md" | grep -q '^clean: '
 
+phase='check and interactive modes'
 printf 'if(false) {}  ' > "$temporary_directory/untidy.cpp"
 if untidy_output=$("$wombat" --check "$temporary_directory/untidy.cpp"); then
 	echo "check mode did not detect an untidy file" >&2
@@ -112,6 +125,7 @@ multiple_output=$(printf 'y\nn\n' | "$wombat" "$temporary_directory/confirm-a.sh
 printf '%s\n' "$multiple_output" | grep -q "formatted: $temporary_directory/confirm-a.sh"
 printf '%s\n' "$multiple_output" | grep -q "skipped: $temporary_directory/confirm-b.sh"
 
+phase='Bash syntax and formatting'
 cp tests/fixtures/bash-comprehensive.bash "$temporary_directory/comprehensive.bash"
 "$wombat" --write "$temporary_directory/comprehensive.bash" >/dev/null
 "$wombat" --check "$temporary_directory/comprehensive.bash" | grep -q '^clean: '
@@ -130,6 +144,7 @@ if "$wombat" --write "$temporary_directory/invalid.bash" >/dev/null 2>&1; then
 fi
 cmp "$temporary_directory/invalid.bash" "$temporary_directory/invalid-original.bash"
 
+phase='directory traversal and binary protection'
 mkdir -p "$temporary_directory/directory/nested" "$temporary_directory/directory/build"
 printf '#!/bin/bash\nif true;then\necho recursive\nfi\n' > "$temporary_directory/directory/nested/script"
 printf '#!/bin/bash\nif true;then\necho ignored\nfi\n' > "$temporary_directory/directory/build/ignored.sh"
@@ -168,6 +183,7 @@ stdin_status=0
 [ "$stdin_status" -eq 2 ]
 [ ! -s "$temporary_directory/binary-output" ]
 
+phase='project configuration and Bash styles'
 config_project="$temporary_directory/config-project"
 mkdir -p "$config_project/nested"
 printf '%s\r\n' '# project config' 'indent_style = space' 'indent_size = 2' > "$config_project/.wombatrc"
@@ -210,5 +226,34 @@ printf '%s\n' 'echo hi 2>errors |& cat || echo failed' 'cat < <(echo data)' 'exe
 "$wombat" --write "$styles_project/sample.sh" >/dev/null
 cmp "$styles_project/sample.sh" "$temporary_directory/styles-expected"
 "$wombat" --check "$styles_project/sample.sh" >/dev/null
+
+phase='atomic writes and backups'
+"$wombat" --help | grep -q '^  --backup '
+atomic_file="$temporary_directory/atomic.cpp"
+printf 'if(true) {}  \n' > "$atomic_file"
+cp "$atomic_file" "$temporary_directory/atomic-original"
+chmod 751 "$atomic_file"
+"$wombat" --write --backup "$atomic_file" >/dev/null
+cmp "$atomic_file.bak" "$temporary_directory/atomic-original"
+[ "$(cat "$atomic_file")" = 'if (true) {}' ]
+[ "$(find "$atomic_file" "$atomic_file.bak" -perm 751 | wc -l | tr -d ' ')" -eq 2 ]
+"$wombat" --write --backup "$atomic_file" >/dev/null
+printf 'if(false) {} \n' > "$atomic_file"
+cp "$atomic_file" "$temporary_directory/atomic-changed"
+backup_status=0
+"$wombat" --write --backup "$atomic_file" >/dev/null 2>"$temporary_directory/backup-error" || backup_status=$?
+[ "$backup_status" -eq 2 ]
+grep -q 'cannot create backup' "$temporary_directory/backup-error"
+cmp "$atomic_file" "$temporary_directory/atomic-changed"
+cmp "$atomic_file.bak" "$temporary_directory/atomic-original"
+[ -z "$(find "$temporary_directory" -name '.wombat-*' -print)" ]
+
+interactive_file="$temporary_directory/interactive.md"
+printf '#Heading\n' > "$interactive_file"
+printf 'n\n' | "$wombat" --backup "$interactive_file" >/dev/null
+[ ! -e "$interactive_file.bak" ]
+printf 'y\n' | "$wombat" --backup "$interactive_file" >/dev/null
+[ "$(cat "$interactive_file.bak")" = '#Heading' ]
+[ "$(cat "$interactive_file")" = '# Heading' ]
 
 printf 'Wombat tests passed.\n'

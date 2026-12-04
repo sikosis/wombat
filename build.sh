@@ -30,21 +30,23 @@ if hum confirm "Continue?"; then
 	fi
 
 	hum style --foreground "#ffcad4" --bold "==> Step 1: Update Code"
-	hum spin --title "Updating..." -- git pull
-	git show --name-status --oneline
+	hum spin --title "Updating..." -- git pull || exit $?
+	git show --name-status --oneline || exit $?
 
 	hum style --foreground "#f4acb7" --bold "==> Step 2: Make Clean"
-	make clean
+	make clean || exit $?
 
 	hum style --foreground "#9d8189" --bold "==> Step 3: Make"
-	make
+	make || exit $?
 
-	hum style --foreground "#7d4e57" --bold "==> Step 4: Make Install"
-	make install
+	hum style --foreground "#7d4e57" --bold "==> Step 4: Make Test"
+	make test || exit $?
+
+	hum style --foreground "#5c374c" --bold "==> Step 5: Make Install"
+	make install || exit $?
 
 	echo ""
-	hum style --foreground "#5c374c" --bold "==> Step 5: Run / Test"
-	/boot/system/non-packaged/bin/wombat
-	# ./build/wombat --help
+	hum style --foreground "#5c374c" --bold "==> Step 6: Show Installed Help"
+	/boot/system/non-packaged/bin/wombat --help || exit $?
 
 fi
