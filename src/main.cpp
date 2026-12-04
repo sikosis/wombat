@@ -204,6 +204,22 @@ bool ReadProjectOptions(const std::filesystem::path& path, FormatOptions& option
 				options.useTabs = value == "tab";
 				continue;
 			}
+			if (key == "bash_case_indent" && (value == "true" || value == "false")) {
+				options.bashIndentCase = value == "true";
+				continue;
+			}
+			if (key == "bash_operator_spacing" && (value == "space" || value == "preserve")) {
+				options.bashSpaceOperators = value == "space";
+				continue;
+			}
+			if (key == "bash_redirect_spacing") {
+				using RedirectSpacing = FormatOptions::RedirectSpacing;
+				if (value == "preserve" || value == "space" || value == "compact") {
+					options.bashRedirectSpacing = value == "space" ? RedirectSpacing::Space
+						: (value == "compact" ? RedirectSpacing::Compact : RedirectSpacing::Preserve);
+					continue;
+				}
+			}
 			if (key == "indent_size" && !value.empty() && value.size() <= 2
 				&& value.find_first_not_of("0123456789") == std::string::npos) {
 				int width = std::stoi(value);
@@ -213,8 +229,7 @@ bool ReadProjectOptions(const std::filesystem::path& path, FormatOptions& option
 				}
 			}
 		}
-		std::cerr << "wombat: " << path << ':' << number
-			<< ": expected indent_style = tab or space, or indent_size = 1 to 16\n";
+		std::cerr << "wombat: " << path << ':' << number << ": invalid setting: " << line << '\n';
 		return false;
 	}
 	if (file.bad()) {

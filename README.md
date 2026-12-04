@@ -152,6 +152,23 @@ to write the file. It tidies block indentation, pipelines, command separators,
 logical operators, trailing whitespace, and line endings while preserving
 quoted strings, comments, test expressions, array subscripts, and heredocs.
 
+Optional shell settings in `.wombatrc`:
+
+```ini
+bash_case_indent = false
+bash_operator_spacing = preserve
+bash_redirect_spacing = space
+```
+
+- `bash_case_indent` defaults to `true`. Set it to `false` to align case
+  patterns with the opening `case` and indent their bodies one level.
+- `bash_operator_spacing` defaults to `space` for `|`, `|&`, `&&`, and
+  `||`. Set it to `preserve` to keep their existing spacing.
+- `bash_redirect_spacing` defaults to `preserve`. Use `space` for
+  `2> errors.log` or `compact` for `2>errors.log`. This setting applies to the
+  gap after a file redirect. Descriptor closures, heredocs, and process
+  substitution targets keep their spacing.
+
 ### Markdown formatting
 
 Wombat tidies headings, nested block quotes, ordered and unordered lists, and
@@ -214,7 +231,7 @@ gantt
     section Project formatting
     Gitignore and binary-file safety      :done, ignore, 2026-12-04, 1d
     Project configuration file           :done, config, 2026-12-04, 1d
-    Bash style options                    :styles, after config, 14d
+    Bash style options                    :done, styles, 2026-12-04, 1d
 
     section Distribution
     Atomic writes and backup controls     :safety, after styles, 14d
@@ -232,7 +249,7 @@ gantt
 | Project traversal   | Recursive formatting, shebang detection, and safe built-in exclusions | Complete    |
 | Ignore rules        | `.gitignore` support and binary-file safety                           | Complete    |
 | Configuration       | Project-local `.wombatrc` and configurable indentation                | Complete    |
-| Bash style options  | Case, redirect, and operator styles                                   | Planned     |
+| Bash style options  | Case, redirect, and operator styles                                   | Complete    |
 | Distribution        | Atomic writes, backups, Haiku package, metadata, and icon             | Planned     |
 | Release             | Documented, repeatable first public release                           | Planned     |
 

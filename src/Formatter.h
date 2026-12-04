@@ -14,6 +14,10 @@ enum class FileType {
 struct FormatOptions {
 	bool useTabs = true;
 	std::size_t indentSize = 4;
+	bool bashIndentCase = true;
+	bool bashSpaceOperators = true;
+	enum class RedirectSpacing { Preserve, Space, Compact };
+	RedirectSpacing bashRedirectSpacing = RedirectSpacing::Preserve;
 };
 
 FileType DetectFileType(const std::string& path);

@@ -8,8 +8,12 @@
 
 namespace {
 
-void MarkProtectedLines(TSNode node, BashParseInfo& parseInfo) {
+void CollectFormatting(TSNode node, const std::string& input, BashParseInfo& parseInfo) {
 	const char* type = ts_node_type(node);
+	if (std::strcmp(type, "case_item") == 0) {
+		parseInfo.casePatterns[ts_node_start_point(node).row] = true;
+		parseInfo.caseTerminators[ts_node_end_point(node).row] = true;
+	}
 	if (std::strcmp(type, "heredoc_body") == 0 || std::strcmp(type, "heredoc_end") == 0) {
 		TSPoint start = ts_node_start_point(node);
 		TSPoint end = ts_node_end_point(node);
@@ -21,7 +25,31 @@ void MarkProtectedLines(TSNode node, BashParseInfo& parseInfo) {
 
 	uint32_t childCount = ts_node_child_count(node);
 	for (uint32_t index = 0; index < childCount; ++index) {
-		MarkProtectedLines(ts_node_child(node, index), parseInfo);
+		TSNode child = ts_node_child(node, index);
+		const char* token = ts_node_type(child);
+		TSPoint start = ts_node_start_point(child);
+		TSPoint end = ts_node_end_point(child);
+		if (std::strcmp(type, "pipeline") == 0 || std::strcmp(type, "list") == 0) {
+			if (std::strcmp(token, "|") == 0 || std::strcmp(token, "|&") == 0
+				|| std::strcmp(token, "&&") == 0 || std::strcmp(token, "||") == 0) {
+				parseInfo.spacing[start.row].push_back({start.column, end.column, false});
+			}
+		} else if (std::strcmp(type, "file_redirect") == 0 && !ts_node_is_named(child)) {
+			TSNode destination = ts_node_child_by_field_name(node, "destination", 11);
+			if (!ts_node_is_null(destination)) {
+				TSPoint target = ts_node_start_point(destination);
+				uint32_t offset = ts_node_end_byte(child);
+				uint32_t targetOffset = ts_node_start_byte(destination);
+				// Keep descriptor closures, substitutions and line continuations intact.
+				if (end.row == target.row && offset <= targetOffset
+					&& input.find_first_not_of(" \t", offset) == targetOffset
+					&& std::strchr("<>()", input[targetOffset]) == nullptr
+					&& token[std::strlen(token) - 1] != '-') {
+					parseInfo.spacing[end.row].push_back({end.column, target.column, true});
+				}
+			}
+		}
+		CollectFormatting(child, input, parseInfo);
 	}
 }
 //---------------------------------------------------------------------------------------------------------------------------------//
@@ -85,8 +113,12 @@ bool AnalyseBash(const std::string& input, BashParseInfo& parseInfo, std::string
 		return false;
 	}
 
-	parseInfo.protectedLines.assign(CountLines(input), false);
-	MarkProtectedLines(root, parseInfo);
+	std::size_t lines = CountLines(input);
+	parseInfo.protectedLines.assign(lines, false);
+	parseInfo.casePatterns.assign(lines, false);
+	parseInfo.caseTerminators.assign(lines, false);
+	parseInfo.spacing.assign(lines, {});
+	CollectFormatting(root, input, parseInfo);
 	ts_tree_delete(tree);
 	return true;
 }

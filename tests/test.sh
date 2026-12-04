@@ -193,4 +193,22 @@ config_status=0
 grep -q '\.wombatrc":1:' "$temporary_directory/config-error"
 cmp "$config_project/first.sh" "$temporary_directory/config-original"
 
+styles_project="$temporary_directory/bash-styles"
+mkdir -p "$styles_project"
+printf '%s\n' 'indent_style = space' 'indent_size = 2' 'bash_case_indent = false' \
+	'bash_operator_spacing = preserve' 'bash_redirect_spacing = space' > "$styles_project/.wombatrc"
+printf '%s\n' 'case $value in' 'a|b)' 'echo "x|y" 2>errors|&cat&&echo done' ';;&' \
+	'c) echo hi >&2 ;;' 'esac' 'cat < <(echo data)' 'cat <<EOF' '2>kept|&untouched' 'EOF' > "$styles_project/sample.sh"
+printf '%s\n' 'case $value in' 'a|b)' '  echo "x|y" 2> errors|&cat&&echo done' '  ;;&' \
+	'c) echo hi >& 2 ;;' 'esac' 'cat < <(echo data)' 'cat <<EOF' '2>kept|&untouched' 'EOF' > "$temporary_directory/styles-expected"
+"$wombat" --write "$styles_project/sample.sh" >/dev/null
+cmp "$styles_project/sample.sh" "$temporary_directory/styles-expected"
+"$wombat" --check "$styles_project/sample.sh" >/dev/null
+printf '%s\n' 'bash_redirect_spacing = compact' > "$styles_project/.wombatrc"
+printf '%s\n' 'echo hi 2> errors|&cat||echo failed' 'cat < <(echo data)' 'exec 3>&-' > "$styles_project/sample.sh"
+printf '%s\n' 'echo hi 2>errors |& cat || echo failed' 'cat < <(echo data)' 'exec 3>&-' > "$temporary_directory/styles-expected"
+"$wombat" --write "$styles_project/sample.sh" >/dev/null
+cmp "$styles_project/sample.sh" "$temporary_directory/styles-expected"
+"$wombat" --check "$styles_project/sample.sh" >/dev/null
+
 printf 'Wombat tests passed.\n'

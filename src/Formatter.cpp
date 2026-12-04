@@ -510,22 +510,11 @@ std::string TidyShellLine(std::string line) {
 			continue;
 		}
 
-		std::size_t operatorLength = 0;
-		if ((character == '&' || character == '|') && index + 1 < line.size() && line[index + 1] == character) {
-			operatorLength = 2;
-		} else if (character == '|') {
-			operatorLength = 1;
-		}
-		if (operatorLength > 0) {
-			RemoveOutputSpaces(output);
-			AddOutputSpace(output);
-			output.append(line, index, operatorLength);
-			output.push_back(' ');
-			index += operatorLength - 1;
-			while (index + 1 < line.size() && line[index + 1] == ' ') {
-				++index;
-			}
-		} else if (character == ';' && (index + 1 >= line.size() || line[index + 1] != ';')) {
+		if (character == ';' && index + 1 < line.size() && (line[index + 1] == ';' || line[index + 1] == '&')) {
+			std::size_t length = line.compare(index, 3, ";;&") == 0 ? 3 : 2;
+			output.append(line, index, length);
+			index += length - 1;
+		} else if (character == ';') {
 			RemoveOutputSpaces(output);
 			output += "; ";
 			while (index + 1 < line.size() && line[index + 1] == ' ') {
@@ -536,6 +525,31 @@ std::string TidyShellLine(std::string line) {
 		}
 	}
 	return TrimTrailingWhitespace(output);
+}
+//---------------------------------------------------------------------------------------------------------------------------------//
+
+std::string ApplyBashSpacing(std::string line, const std::vector<BashSpacing>& spacing,
+	const FormatOptions& options) {
+	for (auto edit = spacing.rbegin(); edit != spacing.rend(); ++edit) {
+		if (edit->redirect) {
+			using RedirectSpacing = FormatOptions::RedirectSpacing;
+			if (options.bashRedirectSpacing != RedirectSpacing::Preserve) {
+				line.replace(edit->start, edit->end - edit->start,
+					options.bashRedirectSpacing == RedirectSpacing::Space ? " " : "");
+			}
+		} else if (options.bashSpaceOperators) {
+			std::size_t before = edit->start == 0 ? std::string::npos
+				: line.find_last_not_of(" \t", edit->start - 1);
+			std::size_t after = line.find_first_not_of(" \t", edit->end);
+			if (after != std::string::npos) {
+				line.replace(edit->end, after - edit->end, " ");
+			}
+			if (before != std::string::npos && line[before] != '\\') {
+				line.replace(before + 1, edit->start - before - 1, " ");
+			}
+		}
+	}
+	return line;
 }
 //---------------------------------------------------------------------------------------------------------------------------------//
 
@@ -640,6 +654,9 @@ bool FormatText(const std::string& input, FileType fileType, std::string& output
 			++lineNumber;
 			continue;
 		}
+		if (fileType == FileType::Shell) {
+			line = ApplyBashSpacing(line, bashParseInfo.spacing[lineNumber], options);
+		}
 		line = TrimTrailingWhitespace(line);
 		if (fileType != FileType::Plain && fileType != FileType::Markdown) {
 			line = FormatIndentation(line, options);
@@ -653,14 +670,27 @@ bool FormatText(const std::string& input, FileType fileType, std::string& output
 			std::size_t content = line.find_first_not_of("\t ");
 			if (content != std::string::npos && line.compare(content, 2, "#!") != 0) {
 				std::string shellContent = line.substr(content);
-				bool caseTerminator = StartsWith(shellContent, ";;") || StartsWith(shellContent, ";&");
-				bool casePattern = !caseIndentations.empty()
-					&& shellIndentation == caseIndentations.back() + 1 && EndsWith(shellContent, ")");
-				if (IsShellClosingLine(shellContent) && shellIndentation > 0) {
+				bool caseTerminator = bashParseInfo.caseTerminators[lineNumber];
+				bool caseEnd = shellContent == "esac" || StartsWith(shellContent, "esac ");
+				bool casePattern = !caseIndentations.empty() && bashParseInfo.casePatterns[lineNumber];
+				if (caseEnd && !caseIndentations.empty()) {
+					shellIndentation = caseIndentations.back();
+					caseIndentations.pop_back();
+				} else if (IsShellClosingLine(shellContent) && shellIndentation > 0) {
 					--shellIndentation;
+				}
+				if (casePattern && !caseEnd) {
+					shellIndentation = caseIndentations.back() + 1;
 				}
 				if (shellIndentation > 0 || IsShellClosingLine(shellContent) || IsShellOpeningLine(shellContent)) {
 					std::size_t depth = static_cast<std::size_t>(shellIndentation);
+					if (!options.bashIndentCase) {
+						for (int caseDepth : caseIndentations) {
+							if (shellIndentation > caseDepth) {
+								--depth;
+							}
+						}
+					}
 					line = (options.useTabs ? std::string(depth, '\t') : std::string(depth * options.indentSize, ' '))
 						+ shellContent;
 				}
@@ -670,12 +700,10 @@ bool FormatText(const std::string& input, FileType fileType, std::string& output
 				if (IsShellOpeningLine(shellContent)) {
 					++shellIndentation;
 				}
-				if (casePattern) {
-					shellIndentation = caseIndentations.back() + 2;
-				} else if (caseTerminator && !caseIndentations.empty()) {
+				if (caseTerminator && !caseEnd && !caseIndentations.empty()) {
 					shellIndentation = caseIndentations.back() + 1;
-				} else if (StartsWith(shellContent, "esac") && !caseIndentations.empty()) {
-					caseIndentations.pop_back();
+				} else if (casePattern && !caseEnd) {
+					shellIndentation = caseIndentations.back() + 2;
 				}
 			}
 		}
