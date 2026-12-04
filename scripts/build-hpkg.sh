@@ -22,6 +22,12 @@ if [ ! -x "$binary" ]; then
 	echo "wombat: package binary '$binary' is missing or not executable" >&2
 	exit 2
 fi
+publish=${HPKG_PUBLISH:-1}
+umami=${UMAMI:-umami}
+if [ "$publish" = 1 ] && ! command -v "$umami" >/dev/null 2>&1; then
+	echo "wombat: Umami command '$umami' was not found. Use HPKG_PUBLISH=0 to build locally." >&2
+	exit 2
+fi
 
 architecture=$(getarch)
 project_directory=$(pwd)
@@ -40,7 +46,11 @@ sed \
 	packaging/PackageInfo.in > "$staging_directory/.PackageInfo"
 
 (cd "$staging_directory" && package create "$output")
+if [ ! -f "$output" ]; then
+	echo "wombat: package command did not create '$output'" >&2
+	exit 2
+fi
 echo "created: $output"
-if [ "${HPKG_PUBLISH:-0}" = 1 ]; then
-	/boot/home/config/non-packaged/bin/umami publish "$output"
+if [ "$publish" = 1 ]; then
+	"$umami" publish "$output"
 fi

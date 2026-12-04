@@ -79,9 +79,10 @@ Wombat version:
 make hpkg PACKAGE_REVISION=2
 ```
 
-To explicitly publish the resulting package with Umami, use
-`make hpkg HPKG_PUBLISH=1`. This requires Umami at
-`/boot/home/config/non-packaged/bin/umami`.
+`make hpkg` checks for `umami` on `PATH` before packaging, then runs
+`umami publish` with the full path to the finished package. Set
+`UMAMI=/path/to/umami` to use a specific executable. For a local build,
+run `make hpkg HPKG_PUBLISH=0`.
 
 ## Usage
 
